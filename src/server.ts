@@ -7,6 +7,7 @@ import {
   PROGRESS_STAGES,
 } from "./config.js";
 import {
+  addAttachment,
   addComment,
   createIssue,
   deleteIssue,
@@ -42,6 +43,9 @@ function handler<T>(fn: (args: T) => Promise<unknown>) {
 
 const progressEnum = z.enum(PROGRESS_IDS);
 const priorityEnum = z.enum(PRIORITY_IDS);
+
+const longBodyRule =
+  "If the full body exceeds 1000 characters, write only a short summary (≤1000 chars) and attach the complete Markdown document with add_attachment, keeping the summary pointing at the attachment. If the issue does not exist yet, create it first, then call add_attachment with the returned issueId.";
 
 const stageLines = PROGRESS_IDS.map(
   (id) => `- ${id}: ${PROGRESS_STAGES[id]}`
@@ -115,13 +119,13 @@ export function createServer(): McpServer {
     {
       title: "Create issue",
       description:
-        "Create an issue. description is plain text (Markdown-ish: blank line = new paragraph, single newline = soft break). Search for an existing issue first to avoid duplicates. Returns issueId and browser url.",
+        `Create an issue. description is plain text (Markdown-ish: blank line = new paragraph, single newline = soft break). Search for an existing issue first to avoid duplicates. ${longBodyRule} Returns issueId and browser url.`,
       inputSchema: {
         title: z.string().min(1).describe("Issue title, e.g. '[PETR] 登录页密码重置邮件延迟'"),
         description: z
           .string()
           .optional()
-          .describe("Issue body, plain text / Markdown-ish"),
+          .describe("Issue body, plain text / Markdown-ish. Keep it ≤1000 chars; move long content to an attachment."),
         progress: progressEnum
           .optional()
           .describe("Initial status (default 'none')"),
@@ -149,7 +153,10 @@ export function createServer(): McpServer {
         description: z
           .string()
           .optional()
-          .describe("Replace the whole body (plain text / Markdown-ish)"),
+          .describe(
+            `Replace the whole body (plain text / Markdown-ish). ${longBodyRule}`
+          ),
+        
         progress: progressEnum.optional().describe("New status"),
         priority: priorityEnum.optional().describe("New priority"),
         assignedTo: z.string().optional().describe("New assignee, or 'none'"),
@@ -196,10 +203,13 @@ export function createServer(): McpServer {
     {
       title: "Add comment",
       description:
-        "Add a comment to an issue, optionally as a reply (parentId). Use it for design docs, review findings, test evidence and deploy notes — the issue description cannot be edited per-block, so keep long content in comments.",
+        `Add a comment to an issue, optionally as a reply (parentId). Use it for design docs, review findings, test evidence and deploy notes. ${longBodyRule}`,
       inputSchema: {
         issueId: z.string().min(1).describe("Issue id"),
-        body: z.string().min(1).describe("Comment body (Markdown)"),
+        body: z
+          .string()
+          .min(1)
+          .describe("Comment body (Markdown). Keep it ≤1000 chars; move long content to an attachment."),
         parentId: z
           .string()
           .optional()
@@ -217,6 +227,39 @@ export function createServer(): McpServer {
       ) => {
         const { issueId, ...comment } = args;
         return addComment(issueId, comment);
+      }
+    )
+  );
+
+  server.registerTool(
+    "add_attachment",
+    {
+      title: "Add attachment",
+      description:
+        "Attach a text/Markdown document (.md/.markdown/.txt/.json/.csv, ≤2 MB) to an issue. Use it whenever a description or comment would exceed 1000 characters: put a short summary in the body and the full document here. Returns the attachment record and its download url.",
+      inputSchema: {
+        issueId: z.string().min(1).describe("Issue id"),
+        name: z
+          .string()
+          .min(1)
+          .describe("File name with extension, e.g. 'design.md'"),
+        content: z
+          .string()
+          .min(1)
+          .max(2 * 1024 * 1024)
+          .describe("Full UTF-8 text content of the file (≤2 MB by UTF-8 bytes)"),
+        uploadedBy: z
+          .string()
+          .optional()
+          .describe("Uploader id (default __AI_AGENT)"),
+      },
+    },
+    handler(
+      async (
+        args: Parameters<typeof addAttachment>[1] & { issueId: string }
+      ) => {
+        const { issueId, ...input } = args;
+        return addAttachment(issueId, input);
       }
     )
   );

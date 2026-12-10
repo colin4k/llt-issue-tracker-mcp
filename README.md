@@ -44,6 +44,9 @@
 | `delete_issue` | 删除（需人类明确同意） |
 | `list_comments` | 评论列表（含回复） |
 | `add_comment` | 发评论/回复（设计稿、评审意见、测试证据、部署记录都写这里） |
+| `add_attachment` | 给 issue 挂文本附件（`.md/.txt/.json/.csv`，单个 ≤2 MB） |
+
+正文或评论超过 **1000 字**时：正文/评论只写概要（结论 + 关键点），完整内容写成 Markdown 用 `add_attachment` 挂到同一 issue。
 
 ## 开发
 

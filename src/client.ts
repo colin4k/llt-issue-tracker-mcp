@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PROGRESS_IDS, PRIORITY_IDS, LABEL_IDS, type TrackerConfig, type ProgressId, type PriorityId, type LabelId } from "./config.js";
 import {
+  addAttachment,
   addComment,
   createIssue,
   deleteIssue,
@@ -63,6 +65,10 @@ export function createTrackerClient(options: TrackerClientOptions) {
       issueId: string,
       input: { body: string; authorId?: string; authorName?: string; parentId?: string }
     ) => addComment(issueId, input, config),
+    addAttachment: (
+      issueId: string,
+      input: { name: string; content: string; uploadedBy?: string }
+    ) => addAttachment(issueId, input, config),
   };
 }
 
@@ -70,7 +76,14 @@ export type TrackerClient = ReturnType<typeof createTrackerClient>;
 
 // CLI entry (bin: llt-mcp-client): prints usage, or lists the newest issues.
 const thisFile = fileURLToPath(import.meta.url);
-const invoked = process.argv[1] ? resolve(process.argv[1]) === thisFile : false;
+function samePath(a: string, b: string) {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return resolve(a) === resolve(b);
+  }
+}
+const invoked = process.argv[1] ? samePath(process.argv[1], thisFile) : false;
 
 if (invoked) {
   const args = process.argv.slice(2);

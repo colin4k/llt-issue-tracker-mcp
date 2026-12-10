@@ -1,34 +1,62 @@
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
 import {
   TrackerApiError,
+  addAttachment,
   createIssue,
+  deleteIssue,
   issueUrl,
   listIssues,
   updateIssue,
 } from "../src/api.js";
 
-type Captured = { url: string; init: RequestInit };
+type Route = { method: string; path: string; status: number; body: unknown };
+type Captured = { method: string; path: string; headers: http.IncomingHttpHeaders; body: string };
 
-function stubFetch(response: { status?: number; body: unknown }) {
-  const calls: Captured[] = [];
-  globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-    calls.push({ url: String(url), init: init ?? {} });
-    const status = response.status ?? 200;
-    return new Response(JSON.stringify(response.body), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    });
-  }) as typeof fetch;
-  return calls;
+const routes: Route[] = [];
+let server: http.Server;
+let base = "";
+let last: Captured | null = null;
+
+function reply(route: Route | undefined) {
+  return {
+    status: route?.status ?? 404,
+    body: route ? route.body : { error: "not found" },
+  };
 }
 
-process.env.LLT_API_URL = "http://tracker.test:3100";
-process.env.LLT_APP_URL = "http://tracker.test:3100";
-process.env.LLT_API_TOKEN = "test-token";
+before(async () => {
+  server = http.createServer((req, res) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => {
+      last = { method: req.method ?? "GET", path: req.url ?? "/", headers: req.headers, body: data };
+      const { status, body } = reply(
+        routes.find((r) => r.method === req.method && r.path === req.url)
+      );
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  base = `http://127.0.0.1:${port}`;
+  process.env.LLT_API_URL = base;
+  process.env.LLT_APP_URL = base;
+  process.env.LLT_API_TOKEN = "test-token";
+});
+
+after(() => {
+  server.close();
+});
 
 test("listIssues sends filters and the bearer token", async () => {
-  const calls = stubFetch({
+  routes.length = 0;
+  routes.push({
+    method: "GET",
+    path: "/api/mcp/issues?progress=designed&limit=10",
+    status: 200,
     body: {
       issues: [
         {
@@ -49,18 +77,20 @@ test("listIssues sends filters and the bearer token", async () => {
 
   const issues = await listIssues({ progress: "designed", limit: 10 });
 
-  assert.equal(calls.length, 1);
-  assert.ok(calls[0].url.includes("/api/mcp/issues?progress=designed&limit=10"));
-  const headers = calls[0].init.headers as Record<string, string>;
-  assert.equal(headers.Authorization, "Bearer test-token");
-  assert.equal(issues[0].url, "http://tracker.test:3100/issue/abc123");
+  assert.equal(last?.path, "/api/mcp/issues?progress=designed&limit=10");
+  assert.equal(last?.headers.authorization, "Bearer test-token");
+  assert.equal(issues[0].url, `${base}/issue/abc123`);
 });
 
 test("createIssue posts the body and returns a browser url", async () => {
-  const calls = stubFetch({
+  routes.length = 0;
+  routes.push({
+    method: "POST",
+    path: "/api/mcp/issues",
+    status: 201,
     body: {
-      issueId: "xyz789",
-      title: "T",
+      issueId: "new1",
+      title: "Hello",
       progress: "none",
       priority: "none",
       assignedTo: "none",
@@ -68,47 +98,91 @@ test("createIssue posts the body and returns a browser url", async () => {
     },
   });
 
-  const created = await createIssue({ title: "T", description: "hello" });
+  const issue = await createIssue({ title: "Hello", description: "Body" });
 
-  assert.equal(created.issueId, "xyz789");
-  assert.equal(created.url, "http://tracker.test:3100/issue/xyz789");
-  assert.equal(calls[0].init.method, "POST");
-  assert.equal(calls[0].init.body, JSON.stringify({ title: "T", description: "hello" }));
+  assert.equal(last?.method, "POST");
+  assert.equal(last?.headers["content-type"], "application/json");
+  assert.deepEqual(JSON.parse(last?.body ?? "{}"), { title: "Hello", description: "Body" });
+  assert.equal(issue.url, `${base}/issue/new1`);
 });
 
-test("updateIssue patches only the passed fields", async () => {
-  const calls = stubFetch({
+test("updateIssue patches only the given fields", async () => {
+  routes.length = 0;
+  routes.push({
+    method: "PATCH",
+    path: "/api/mcp/issues/abc123",
+    status: 200,
     body: {
-      issueId: "xyz789",
-      title: "T",
+      issueId: "abc123",
+      title: "Demo",
       progress: "coded",
-      priority: "none",
-      assignedTo: "none",
+      priority: "high",
+      assignedTo: "__AI_AGENT",
       labels: [],
       links: [],
     },
   });
 
-  await updateIssue("xyz789", { progress: "coded" });
+  await updateIssue("abc123", { progress: "coded" });
 
-  assert.equal(calls[0].init.method, "PATCH");
-  assert.equal(calls[0].init.body, JSON.stringify({ progress: "coded" }));
+  assert.deepEqual(JSON.parse(last?.body ?? "{}"), { progress: "coded" });
 });
 
-test("non-2xx responses surface as TrackerApiError", async () => {
-  stubFetch({ status: 401, body: { error: "Unauthorized" } });
+test("addAttachment posts name and content and resolves an absolute url", async () => {
+  routes.length = 0;
+  routes.push({
+    method: "POST",
+    path: "/api/mcp/issues/abc123/attachments",
+    status: 201,
+    body: {
+      attachment: {
+        id: "a1",
+        name: "design.md",
+        size: 10,
+        mime: "text/markdown",
+        url: "/api/files/abc123/a1.md",
+        uploadedAt: 1,
+        uploadedBy: "__AI_AGENT",
+      },
+    },
+  });
+
+  const attachment = await addAttachment("abc123", { name: "design.md", content: "# 设计" });
+
+  assert.deepEqual(JSON.parse(last?.body ?? "{}"), { name: "design.md", content: "# 设计" });
+  assert.equal(attachment.url, `${base}/api/files/abc123/a1.md`);
+});
+
+test("deleteIssue uses the MCP route and treats 404 as already deleted", async () => {
+  routes.length = 0;
+  routes.push({ method: "DELETE", path: "/api/mcp/issues/gone", status: 404, body: { error: "Issue not found" } });
+
+  const result = await deleteIssue("gone");
+
+  assert.equal(last?.method, "DELETE");
+  assert.deepEqual(result, { issueId: "gone", deleted: true });
+});
+
+test("errors carry the tracker status and message", async () => {
+  routes.length = 0;
+  routes.push({ method: "PATCH", path: "/api/mcp/issues/bad", status: 401, body: { error: "Unauthorized" } });
 
   await assert.rejects(
-    () => updateIssue("xyz789", { progress: "coded" }),
-    (error: unknown) => {
-      assert.ok(error instanceof TrackerApiError);
-      assert.equal(error.status, 401);
-      assert.match(error.message, /Unauthorized/);
-      return true;
-    }
+    () => updateIssue("bad", { title: "x" }),
+    (error: unknown) =>
+      error instanceof TrackerApiError &&
+      error.status === 401 &&
+      error.message.includes("Unauthorized")
   );
 });
 
-test("issueUrl uses the configured app url", () => {
-  assert.equal(issueUrl("abc123"), "http://tracker.test:3100/issue/abc123");
+test("every progress state has a stage description", async () => {
+  const { PROGRESS_IDS, PROGRESS_STAGES } = await import("../src/config.js");
+  for (const id of PROGRESS_IDS) {
+    assert.ok(PROGRESS_STAGES[id], `missing stage for ${id}`);
+  }
+});
+
+test("issueUrl joins the app url without duplicate slashes", () => {
+  assert.equal(issueUrl("abc123", { baseUrl: base, token: "t", appUrl: `${base}/` }), `${base}/issue/abc123`);
 });

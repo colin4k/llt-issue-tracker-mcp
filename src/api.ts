@@ -1,3 +1,5 @@
+import http from "node:http";
+import https from "node:https";
 import { readConfig, requireConfig, type TrackerConfig } from "./config.js";
 
 export class TrackerApiError extends Error {
@@ -10,6 +12,48 @@ export class TrackerApiError extends Error {
   }
 }
 
+const REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Uses node:http(s) instead of global fetch on purpose: fetch honours
+ * NODE_USE_ENV_PROXY / HTTP(S)_PROXY and would send LAN traffic
+ * (e.g. http://192.168.1.111:3100) through a user proxy.
+ */
+function performRequest(
+  url: URL,
+  method: string,
+  headers: Record<string, string>,
+  body: string | undefined
+): Promise<{ status: number; statusText: string; text: string }> {
+  return new Promise((resolve, reject) => {
+    const transport = url.protocol === "https:" ? https : http;
+    const req = transport.request(
+      url,
+      { method, headers, timeout: REQUEST_TIMEOUT_MS },
+      (res) => {
+        let data = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => (data += chunk));
+        res.on("end", () =>
+          resolve({ status: res.statusCode ?? 0, statusText: res.statusMessage ?? "", text: data })
+        );
+      }
+    );
+    req.on("timeout", () =>
+      req.destroy(new TrackerApiError(`Tracker API ${url.pathname} timed out after 30s`, 0))
+    );
+    req.on("error", (error: Error) =>
+      reject(
+        error instanceof TrackerApiError
+          ? error
+          : new TrackerApiError(`Tracker API ${url.pathname} failed: ${error.message}`, 0)
+      )
+    );
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
+
 async function request<T>(
   path: string,
   init: RequestInit = {},
@@ -20,10 +64,15 @@ async function request<T>(
     ...(init.body ? { "Content-Type": "application/json" } : {}),
   };
 
-  const response = await fetch(`${config.baseUrl}${path}`, { ...init, headers });
-  const text = await response.text();
+  const response = await performRequest(
+    new URL(`${config.baseUrl.replace(/\/+$/, "")}${path}`),
+    init.method ?? "GET",
+    headers,
+    init.body ? String(init.body) : undefined
+  );
+  const text = response.text;
 
-  if (!response.ok) {
+  if (response.status < 200 || response.status >= 300) {
     let detail = text;
     try {
       detail = (JSON.parse(text) as { error?: string }).error ?? text;
@@ -36,12 +85,20 @@ async function request<T>(
     );
   }
 
-  return (text ? JSON.parse(text) : {}) as T;
+  if (!text) return {} as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new TrackerApiError(
+      `Tracker API returned non-JSON for ${path} (status ${response.status}): ${text.slice(0, 200)}`,
+      response.status
+    );
+  }
 }
 
 /** Absolute URL the user can open in a browser. */
 export function issueUrl(issueId: string, config: TrackerConfig = readConfig()): string {
-  return `${config.appUrl}/issue/${issueId}`;
+  return `${config.appUrl.replace(/\/+$/, "")}/issue/${issueId}`;
 }
 
 export type IssueListItem = {
@@ -60,7 +117,7 @@ export type IssueListItem = {
 export type IssueDetail = IssueListItem & {
   description: string;
   links: string[];
-  attachments: unknown[];
+  attachments: AttachmentItem[];
   comments: CommentItem[];
 };
 
@@ -156,10 +213,48 @@ export async function updateIssue(issueId: string, patch: UpdateIssueInput, conf
 }
 
 export async function deleteIssue(issueId: string, config?: TrackerConfig) {
-  await request(`/api/issues?issueId=${encodeURIComponent(issueId)}`, {
-    method: "DELETE",
-  }, config);
+  try {
+    await request(`/api/mcp/issues/${encodeURIComponent(issueId)}`, {
+      method: "DELETE",
+    }, config);
+  } catch (error) {
+    // Deleting an already-deleted issue is a no-op, not a failure.
+    if (error instanceof TrackerApiError && error.status === 404) {
+      return { issueId, deleted: true };
+    }
+    throw error;
+  }
   return { issueId, deleted: true };
+}
+
+export type AttachmentItem = {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  url: string;
+  uploadedAt: number;
+  uploadedBy: string;
+};
+
+/** Uploads a text/Markdown file and attaches it to the issue. */
+export async function addAttachment(
+  issueId: string,
+  input: { name: string; content: string; uploadedBy?: string },
+  config?: TrackerConfig
+): Promise<AttachmentItem> {
+  const body = await request<{ attachment: AttachmentItem }>(
+    `/api/mcp/issues/${encodeURIComponent(issueId)}/attachments`,
+    { method: "POST", body: JSON.stringify(input) },
+    config
+  );
+  const cfg = config ?? readConfig();
+  return {
+    ...body.attachment,
+    url: body.attachment.url.startsWith("http")
+      ? body.attachment.url
+      : `${cfg.appUrl.replace(/\/+$/, "")}${body.attachment.url}`,
+  };
 }
 
 export async function listComments(issueId: string, config?: TrackerConfig): Promise<CommentItem[]> {
@@ -168,7 +263,7 @@ export async function listComments(issueId: string, config?: TrackerConfig): Pro
     {},
     config
   );
-  return body.comments.slice().sort((a, b) => a.createdAt - b.createdAt);
+  return (body.comments ?? []).slice().sort((a, b) => a.createdAt - b.createdAt);
 }
 
 export async function addComment(
