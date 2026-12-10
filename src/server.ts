@@ -149,7 +149,7 @@ export function createServer(): McpServer {
     {
       title: "Update issue",
       description:
-        "Update only the fields you pass. Statuses follow the pipeline: none → (design) → design-draft → (design review) → designed / design-review-failed → (dev) → coded → (code review) → reviewed / code-review-failed → (test) → tested / test-failed → (deploy) → done / deploy-failed. Failed states go back to development; todo is a manual hold.",
+        "Update only the fields you pass. Statuses follow the pipeline: none → (design) → design-draft → (design review) → designed / design-review-failed → (dev) → progress / coded → (code review) → reviewed / code-review-failed → (test) → tested / test-failed → (deploy) → done / deploy-failed. Failed states go back to development as progress; todo is a manual hold.",
       inputSchema: {
         issueId: z.string().min(1).describe("Issue id"),
         title: z.string().min(1).optional().describe("New title"),
