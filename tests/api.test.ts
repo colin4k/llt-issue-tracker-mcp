@@ -4,6 +4,7 @@ import http from "node:http";
 import {
   TrackerApiError,
   addAttachment,
+  getIssue,
   createIssue,
   deleteIssue,
   issueUrl,
@@ -21,7 +22,8 @@ let last: Captured | null = null;
 
 function reply(route: Route | undefined) {
   return {
-    status: route?.status ?? 404,
+    // 599 keeps an unrouted request from looking like a legitimate 404.
+    status: route?.status ?? 599,
     body: route ? route.body : { error: "not found" },
   };
 }
@@ -36,7 +38,7 @@ before(async () => {
         routes.find((r) => r.method === req.method && r.path === req.url)
       );
       res.writeHead(status, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(body));
+      res.end(typeof body === "string" ? body : JSON.stringify(body));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -160,7 +162,41 @@ test("deleteIssue uses the MCP route and treats 404 as already deleted", async (
   const result = await deleteIssue("gone");
 
   assert.equal(last?.method, "DELETE");
-  assert.deepEqual(result, { issueId: "gone", deleted: true });
+  assert.deepEqual(result, { issueId: "gone", deleted: true, alreadyDeleted: true });
+});
+
+test("deleteIssue succeeds with 200", async () => {
+  routes.length = 0;
+  routes.push({ method: "DELETE", path: "/api/mcp/issues/live", status: 200, body: { issueId: "live" } });
+
+  const result = await deleteIssue("live");
+
+  assert.equal(result.deleted, true);
+  assert.equal(result.alreadyDeleted, undefined);
+});
+
+test("a 404 from a wrong path is not treated as already deleted", async () => {
+  routes.length = 0;
+  // A misconfigured base URL answers 404 for everything; it must surface.
+  routes.push({ method: "DELETE", path: "/api/mcp/issues/wrong", status: 404, body: { error: "Not Found" } });
+
+  await assert.rejects(() => deleteIssue("wrong"));
+});
+
+test("non-JSON responses raise TrackerApiError", async () => {
+  routes.length = 0;
+  routes.push({
+    method: "GET",
+    path: "/api/mcp/issues/html",
+    status: 200,
+    body: "<html>not json</html>",
+  });
+
+  await assert.rejects(
+    () => getIssue("html"),
+    (error: unknown) =>
+      error instanceof TrackerApiError && error.message.includes("non-JSON")
+  );
 });
 
 test("errors carry the tracker status and message", async () => {

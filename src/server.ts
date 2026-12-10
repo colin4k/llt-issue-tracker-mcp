@@ -246,7 +246,10 @@ export function createServer(): McpServer {
         content: z
           .string()
           .min(1)
-          .max(2 * 1024 * 1024)
+          .refine(
+            (value) => Buffer.byteLength(value, "utf8") <= 2 * 1024 * 1024,
+            { message: "content is larger than 2 MB (UTF-8 bytes)" }
+          )
           .describe("Full UTF-8 text content of the file (≤2 MB by UTF-8 bytes)"),
         uploadedBy: z
           .string()

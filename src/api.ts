@@ -49,8 +49,7 @@ function performRequest(
           : new TrackerApiError(`Tracker API ${url.pathname} failed: ${error.message}`, 0)
       )
     );
-    if (body !== undefined) req.write(body);
-    req.end();
+    req.end(body === undefined ? undefined : body);
   });
 }
 
@@ -99,6 +98,11 @@ async function request<T>(
 /** Absolute URL the user can open in a browser. */
 export function issueUrl(issueId: string, config: TrackerConfig = readConfig()): string {
   return `${config.appUrl.replace(/\/+$/, "")}/issue/${issueId}`;
+}
+
+/** Turns the tracker's site-relative file paths into clickable URLs. */
+function toAbsoluteUrl(url: string, config: TrackerConfig): string {
+  return url.startsWith("http") ? url : `${config.appUrl.replace(/\/+$/, "")}${url}`;
 }
 
 export type IssueListItem = {
@@ -175,9 +179,14 @@ export async function listIssues(params: ListIssuesParams = {}, config?: Tracker
 
 export async function getIssue(issueId: string, config?: TrackerConfig): Promise<IssueDetail> {
   const body = await request<IssueDetail>(`/api/mcp/issues/${encodeURIComponent(issueId)}`, {}, config);
+  const cfg = config ?? readConfig();
   return {
     ...body,
-    url: issueUrl(issueId, config),
+    url: issueUrl(issueId, cfg),
+    attachments: (body.attachments ?? []).map((item) => ({
+      ...item,
+      url: toAbsoluteUrl(item.url, cfg),
+    })),
     comments: (body.comments ?? []).slice().sort((a, b) => a.createdAt - b.createdAt),
   };
 }
@@ -218,9 +227,15 @@ export async function deleteIssue(issueId: string, config?: TrackerConfig) {
       method: "DELETE",
     }, config);
   } catch (error) {
-    // Deleting an already-deleted issue is a no-op, not a failure.
-    if (error instanceof TrackerApiError && error.status === 404) {
-      return { issueId, deleted: true };
+    // Deleting an already-deleted issue is a no-op, not a failure. Any other
+    // 404 (wrong LLT_API_URL, missing route) must surface, otherwise a
+    // misconfigured server would look like a successful delete.
+    if (
+      error instanceof TrackerApiError &&
+      error.status === 404 &&
+      error.message.includes("Issue not found")
+    ) {
+      return { issueId, deleted: true, alreadyDeleted: true };
     }
     throw error;
   }
@@ -251,9 +266,7 @@ export async function addAttachment(
   const cfg = config ?? readConfig();
   return {
     ...body.attachment,
-    url: body.attachment.url.startsWith("http")
-      ? body.attachment.url
-      : `${cfg.appUrl.replace(/\/+$/, "")}${body.attachment.url}`,
+    url: toAbsoluteUrl(body.attachment.url, cfg),
   };
 }
 

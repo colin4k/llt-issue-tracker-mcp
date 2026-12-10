@@ -80,12 +80,14 @@ node dist/index.js
 
 ## 安装
 
+未发布到 npm registry，直接从 GitHub 安装（`prepare` 会构建 `dist`）：
+
 ```bash
-npm install @colin4k/llt-issue-tracker-mcp
+npm install git+https://github.com/colin4k/llt-issue-tracker-mcp.git
 ```
 
-- `npx llt-mcp`：stdio MCP 服务器
-- `npx llt-mcp-client --base-url <url> --token <token>`：查看最新 issue（调试用）
+- `node_modules/.bin/llt-mcp`：stdio MCP 服务器
+- `node_modules/.bin/llt-mcp-client --base-url <url> --token <token>`：查看最新 issue（调试用）
 
 ### MCP 配置示例
 
@@ -93,8 +95,8 @@ npm install @colin4k/llt-issue-tracker-mcp
 {
   "mcpServers": {
     "llt": {
-      "command": "npx",
-      "args": ["-y", "@colin4k/llt-issue-tracker-mcp"],
+      "command": "node",
+      "args": ["<repo>/node_modules/@colin4k/llt-issue-tracker-mcp/dist/index.js"],
       "env": {
         "LLT_API_URL": "http://192.168.1.111:3100",
         "LLT_API_TOKEN": "<与 tracker 的 MCP_API_TOKEN 一致>"
