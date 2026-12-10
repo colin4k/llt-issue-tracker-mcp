@@ -135,7 +135,10 @@ export function createServer(): McpServer {
           .optional()
           .describe("Assignee id, e.g. __AI_AGENT; omit or 'none' for unassigned"),
         labels: z.array(z.enum(LABEL_IDS)).optional().describe("Labels"),
-        links: z.array(z.string()).optional().describe("Related URLs"),
+        links: z
+          .array(z.string())
+          .optional()
+          .describe("Related URLs; each must be absolute, e.g. https://example.com/x — relative paths are rejected"),
       },
     },
     handler(async (args: Parameters<typeof createIssue>[0]) => createIssue(args))
@@ -161,7 +164,10 @@ export function createServer(): McpServer {
         priority: priorityEnum.optional().describe("New priority"),
         assignedTo: z.string().optional().describe("New assignee, or 'none'"),
         labels: z.array(z.enum(LABEL_IDS)).optional().describe("Replace the label list"),
-        links: z.array(z.string()).optional().describe("Replace the link list"),
+        links: z
+          .array(z.string())
+          .optional()
+          .describe("Replace the link list; each must be absolute http(s) URLs — relative paths are rejected"),
       },
     },
     handler(

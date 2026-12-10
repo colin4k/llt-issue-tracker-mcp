@@ -212,6 +212,39 @@ test("errors carry the tracker status and message", async () => {
   );
 });
 
+test("getIssue resolves attachment urls against the app url", async () => {
+  routes.length = 0;
+  routes.push({
+    method: "GET",
+    path: "/api/mcp/issues/att",
+    status: 200,
+    body: {
+      issueId: "att",
+      title: "t",
+      progress: "none",
+      priority: "none",
+      assignedTo: "none",
+      labels: [],
+      links: [],
+      description: "",
+      attachments: [
+        { id: "a1", name: "a.md", size: 1, mime: "text/markdown", url: "/api/files/att/a1.md", uploadedAt: 1, uploadedBy: "__AI_AGENT" },
+        { id: "a2", name: "b.md", size: 1, mime: "text/markdown", url: "https://cdn.example.com/b.md", uploadedAt: 1, uploadedBy: "__AI_AGENT" },
+      ],
+      comments: [],
+      commentsCount: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      url: "/issue/att",
+    },
+  });
+
+  const issue = await getIssue("att");
+
+  assert.equal(issue.attachments[0].url, `${base}/api/files/att/a1.md`);
+  assert.equal(issue.attachments[1].url, "https://cdn.example.com/b.md");
+});
+
 test("every progress state has a stage description", async () => {
   const { PROGRESS_IDS, PROGRESS_STAGES } = await import("../src/config.js");
   for (const id of PROGRESS_IDS) {

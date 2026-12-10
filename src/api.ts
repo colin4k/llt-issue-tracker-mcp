@@ -102,7 +102,11 @@ export function issueUrl(issueId: string, config: TrackerConfig = readConfig()):
 
 /** Turns the tracker's site-relative file paths into clickable URLs. */
 function toAbsoluteUrl(url: string, config: TrackerConfig): string {
-  return url.startsWith("http") ? url : `${config.appUrl.replace(/\/+$/, "")}${url}`;
+  try {
+    return new URL(url, `${config.appUrl.replace(/\/+$/, "")}/`).toString();
+  } catch {
+    return url;
+  }
 }
 
 export type IssueListItem = {
