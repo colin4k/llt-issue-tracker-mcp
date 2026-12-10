@@ -27,9 +27,17 @@ function performRequest(
 ): Promise<{ status: number; statusText: string; text: string }> {
   return new Promise((resolve, reject) => {
     const transport = url.protocol === "https:" ? https : http;
+    // Keep-alive sockets to the LAN host hang between requests on this
+    // machine (the connection stays open but the next response never
+    // arrives), so every call uses a fresh, explicitly closed connection.
     const req = transport.request(
       url,
-      { method, headers, timeout: REQUEST_TIMEOUT_MS },
+      {
+        method,
+        headers: { ...headers, Connection: "close" },
+        agent: false,
+        timeout: REQUEST_TIMEOUT_MS,
+      },
       (res) => {
         let data = "";
         res.setEncoding("utf8");
