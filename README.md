@@ -126,9 +126,10 @@ npm run typecheck
 npm test
 ```
 
-## 发布
+## 分发
+
+当前以 GitHub 仓库为准，不发布 npm 包。需要作为依赖时用：
 
 ```bash
-npm run build
-npm publish --access public
+npm install git+https://github.com/colin4k/llt-issue-tracker-mcp.git
 ```
